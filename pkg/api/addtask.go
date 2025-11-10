@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,10 +12,16 @@ import (
 )
 
 // writeJSON преобразует data в формат JSON
-func writeJSON(w http.ResponseWriter, data any) {
+// добавил третий параметр status
+func writeJSON(w http.ResponseWriter, data any, status int) {
 	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+	w.WriteHeader(status)
+
 	err := json.NewEncoder(w).Encode(data)
 	if err != nil {
+		// Добавляем ошибку в лог.
+		log.Printf("Код %d. Ошибка при кодировании JSON: %v. Данные: %+v", status, err, data)
+		// Отправляем обобщённое сообщение клиенту
 		http.Error(w, "внутренняя ошибка сервера", http.StatusInternalServerError)
 	}
 }
@@ -55,34 +62,38 @@ func checkDate(task *db.Task) error {
 func addTaskHandler(w http.ResponseWriter, r *http.Request) {
 	// Проверка метода
 	if r.Method != http.MethodPost {
-		writeJSON(w, map[string]string{"error": "Метод не поддерживается"})
+		writeJSON(w, map[string]string{"error": "Метод не поддерживается"}, http.StatusMethodNotAllowed)
 		return
 	}
 
 	// Проверка Content-Type
 	contentType := r.Header.Get("Content-Type")
 	if !strings.Contains(contentType, "application/json") {
-		writeJSON(w, map[string]string{"error": "Content-Type должен быть application/json"})
+		writeJSON(w, map[string]string{"error": "Content-Type должен быть application/json"}, http.StatusUnsupportedMediaType)
 		return
 	}
 
 	var task db.Task
 
 	// Десериализация JSON
-	if err := json.NewDecoder(r.Body).Decode(&task); err != nil {
-		writeJSON(w, map[string]string{"error": "ошибка десериализации JSON"})
+	err := json.NewDecoder(r.Body).Decode(&task)
+	if err != nil {
+		log.Printf("Ошибка десериализации JSON: %v", err)
+		writeJSON(w, map[string]string{"error": "ошибка десериализации JSON"}, http.StatusBadRequest)
 		return
 	}
 
 	// Проверка обязательного поля title
 	if task.Title == "" {
-		writeJSON(w, map[string]string{"error": "Не указан заголовок задачи"})
+		writeJSON(w, map[string]string{"error": "Не указан заголовок задачи"}, http.StatusBadRequest)
 		return
 	}
 
 	// Проверка и коррекция даты
-	if checkDate(&task) != nil {
-		writeJSON(w, map[string]string{"error": "некорректный формат даты"})
+	err = checkDate(&task)
+	if err != nil {
+		log.Printf("Ошибка даты для задачи: %v, дата: %s", err, task.Date)
+		writeJSON(w, map[string]string{"error": "некорректный формат даты"}, http.StatusBadRequest)
 		return
 	}
 
@@ -90,7 +101,8 @@ func addTaskHandler(w http.ResponseWriter, r *http.Request) {
 	if task.Repeat != "" {
 		_, err := NextDate(time.Now(), task.Date, task.Repeat)
 		if err != nil {
-			writeJSON(w, map[string]string{"error": "некорректное правило повторения"})
+			log.Printf("Ошибка правила повторения для задачи: %v, repeat: %s", err, task.Repeat)
+			writeJSON(w, map[string]string{"error": "некорректное правило повторения"}, http.StatusBadRequest)
 			return
 		}
 	}
@@ -98,10 +110,11 @@ func addTaskHandler(w http.ResponseWriter, r *http.Request) {
 	// Добавление в БД
 	id, err := db.AddTask(&task)
 	if err != nil {
-		writeJSON(w, map[string]string{"error": "ошибка при добавлении задачи в БД"})
+		log.Printf("Ошибка при добавлении задачи в БД: %v", err)
+		writeJSON(w, map[string]string{"error": "ошибка при добавлении задачи в БД"}, http.StatusInternalServerError)
 		return
 	}
 
 	// Успешный ответ
-	writeJSON(w, map[string]string{"id": strconv.FormatInt(id, 10)})
+	writeJSON(w, map[string]string{"id": strconv.FormatInt(id, 10)}, http.StatusCreated)
 }

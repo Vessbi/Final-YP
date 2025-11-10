@@ -60,7 +60,10 @@ func Tasks(limit int) ([]*Task, error) {
 		}
 		tasks = append(tasks, &task)
 	}
-
+	// проверка курсора на наличие ошибок
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ошибка при чтении результатов запроса: %w", err)
+	}
 	// Если нет задач — возвращаем пустой слайс (не nil)
 	if tasks == nil {
 		tasks = []*Task{}
@@ -82,7 +85,7 @@ func GetTask(id string) (*Task, error) {
 		&task.Repeat,
 	)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errors.New("Задача не найдена")
 		}
 		return nil, err
